@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACP - Análisis de Componentes Principales</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0; color: #222; }
+  header { background: #1f4e79; color: white; padding: 12px 20px; display: flex;
+           justify-content: space-between; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; }
+  main { max-width: 900px; margin: 20px auto; padding: 0 12px; }
+  .caja { background: white; border-radius: 8px; padding: 16px; margin-bottom: 16px;
+          box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
+  h2 { margin-top: 0; font-size: 18px; color: #1f4e79; }
+  label { display: block; margin-top: 10px; font-weight: bold; }
+  input, textarea, select { width: 100%; padding: 8px; box-sizing: border-box; margin-top: 4px; }
+  button { background: #1f4e79; color: white; border: none; padding: 8px 14px;
+           border-radius: 5px; cursor: pointer; margin-top: 10px; margin-right: 6px; }
+  button.gris { background: #6b7280; }
+  button.rojo { background: #b91c1c; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+  th, td { border: 1px solid #ccc; padding: 5px 8px; text-align: center; }
+  th { background: #e5e7eb; }
+  .error { background: #fee2e2; color: #991b1b; padding: 10px; border-radius: 5px; margin-top: 10px; }
+  .ok { background: #dcfce7; color: #166534; padding: 10px; border-radius: 5px; margin-top: 10px; }
+  .oculto { display: none; }
+  .tabla-scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>API de Análisis de Componentes Principales</h1>
+  <div id="barraUsuario" class="oculto">
+    <span id="quien"></span>
+    <button class="gris" onclick="salir()">Salir</button>
+  </div>
+</header>
+
+<main>
+
+  <!-- 1. INICIO DE SESIÓN -->
+  <section id="seccionLogin" class="caja">
+    <h2>Iniciar sesión</h2>
+    <label for="loginUsuario">Usuario</label>
+    <input id="loginUsuario" type="text" placeholder="admin o usuario">
+    <label for="loginPassword">Contraseña</label>
+    <input id="loginPassword" type="password">
+    <button onclick="ingresar()">Ingresar</button>
+    <div id="mensajeLogin"></div>
+  </section>
+
+  <!-- 2. APLICACIÓN (solo se ve después de iniciar sesión) -->
+  <div id="seccionApp" class="oculto">
+
+    <section class="caja">
+      <h2>Nuevo análisis</h2>
+      <label for="nombre">Nombre del análisis</label>
+      <input id="nombre" type="text" placeholder="Ej: Notas de 8 estudiantes">
+
+      <label for="variables">Variables (separadas por coma)</label>
+      <input id="variables" type="text" placeholder="Ej: Mate, Fisica, Lectura">
+
+      <label for="datos">Datos (una fila por línea, valores separados por coma)</label>
+      <textarea id="datos" rows="8" placeholder="14, 13, 10&#10;16, 15, 9&#10;8, 9, 15"></textarea>
+
+      <button onclick="ejecutarACP()">Ejecutar ACP</button>
+      <button class="gris" onclick="cargarEjemplo()">Cargar ejemplo</button>
+      <button class="gris" onclick="limpiarFormulario()">Limpiar</button>
+      <div id="mensajeAnalisis"></div>
+    </section>
+
+    <section id="cajaResultados" class="caja oculto"></section>
+
+    <section class="caja">
+      <h2>Historial de análisis</h2>
+      <button class="gris" onclick="cargarHistorial()">Actualizar</button>
+      <div id="historial" class="tabla-scroll"></div>
+      <div id="mensajeHistorial"></div>
+    </section>
+
+    <!-- 3. PANEL DE ADMINISTRADOR (solo se muestra si el rol es admin) -->
+    <section id="seccionAdmin" class="caja oculto">
+      <h2>Administración de usuarios</h2>
+      <div id="listaUsuarios" class="tabla-scroll"></div>
+      <h3>Crear usuario</h3>
+      <label for="nuevoUsuario">Usuario</label>
+      <input id="nuevoUsuario" type="text">
+      <label for="nuevoPassword">Contraseña (mínimo 6 caracteres)</label>
+      <input id="nuevoPassword" type="password">
+      <label for="nuevoRol">Rol</label>
+      <select id="nuevoRol">
+        <option value="usuario">usuario</option>
+        <option value="admin">admin</option>
+      </select>
+      <button onclick="crearUsuario()">Crear usuario</button>
+      <div id="mensajeAdmin"></div>
+    </section>
+
+  </div>
+</main>
+
+<script>
+// ============ Variables globales ============
+let token = "";        // aquí se guarda el token JWT que devuelve /login
+let sesion = null;     // datos del usuario que inició sesión (usuario y rol)
+
+// ============ Funciones de ayuda ============
+
+// Convierte un texto en texto "seguro" para ponerlo dentro del HTML
+function esc(texto) {
+  return String(texto).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// Atajo para obtener un elemento por su id
+function el(id) {
+  return document.getElementById(id);
+}
+
+// Llama a la API. Si hay token, lo envía en la cabecera Authorization.
+async function llamarAPI(ruta, metodo, cuerpo) {
+  const opciones = { method: metodo, headers: {} };
+  if (token) {
+    opciones.headers["Authorization"] = "Bearer " + token;
+  }
+  if (cuerpo) {
+    opciones.headers["Content-Type"] = "application/json";
+    opciones.body = JSON.stringify(cuerpo);
+  }
+  let respuesta;
+  try {
+    respuesta = await fetch(ruta, opciones);
+  } catch (e) {
+    return { estado: "error", mensaje: "No se pudo conectar con el servidor", errores: [], codigo: 0 };
+  }
+  try {
+    const datos = await respuesta.json();
+    datos.codigo = respuesta.status;
+    return datos;
+  } catch (e) {
+    return { estado: "error", mensaje: "Respuesta inesperada del servidor (" + respuesta.status + ")",
+             errores: [], codigo: respuesta.status };
+  }
+}
+
+// Muestra un mensaje verde (éxito) o rojo (error) con la lista de errores
+function mostrarRespuesta(idDiv, r) {
+  if (r.estado === "success") {
+    el(idDiv).innerHTML = '<div class="ok">' + esc(r.mensaje) + "</div>";
+    return;
+  }
+  let html = '<div class="error"><b>' + esc(r.mensaje || "Error") + "</b>";
+  if (r.errores && r.errores.length > 0) {
+    html += "<ul>";
+    for (const e of r.errores) {
+      html += "<li>" + esc(e.campo) + ": " + esc(e.detalle) + "</li>";
+    }
+    html += "</ul>";
+  }
+  el(idDiv).innerHTML = html + "</div>";
+}
+
+// Muestra un mensaje de texto simple (tipo = "ok" o "error")
+function mostrarTexto(idDiv, tipo, texto) {
+  el(idDiv).innerHTML = '<div class="' + tipo + '">' + esc(texto) + "</div>";
+}
+
+// Dibuja una tabla HTML a partir de encabezados y filas
+function tabla(encabezados, filas) {
+  let html = "<table><tr>";
+  for (const h of encabezados) {
+    html += "<th>" + esc(h) + "</th>";
+  }
+  html += "</tr>";
+  for (const fila of filas) {
+    html += "<tr>";
+    for (const celda of fila) {
+      html += "<td>" + esc(celda) + "</td>";
+    }
+    html += "</tr>";
+  }
+  return html + "</table>";
+}
+
+// Si el servidor dice 401 (token vencido), se vuelve a la pantalla de login
+function revisarSesion(r) {
+  if (r.codigo === 401 && token) {
+    salir();
+    mostrarTexto("mensajeLogin", "error", "Su sesión venció. Inicie sesión otra vez.");
+    return false;
+  }
+  return true;
+}
+
+// ============ Inicio y cierre de sesión ============
+
+async function ingresar() {
+  const usuario = el("loginUsuario").value.trim();
+  const password = el("loginPassword").value;
+  if (usuario === "" || password === "") {
+    mostrarTexto("mensajeLogin", "error", "Escriba el usuario y la contraseña");
+    return;
+  }
+  const r = await llamarAPI("/login", "POST", { usuario: usuario, password: password });
+  if (r.estado !== "success") {
+    mostrarRespuesta("mensajeLogin", r);
+    return;
+  }
+  token = r.resultados.token;
+  sesion = r.resultados;
+  el("quien").textContent = sesion.usuario + " (" + sesion.rol + ")  ";
+  el("barraUsuario").classList.remove("oculto");
+  el("seccionLogin").classList.add("oculto");
+  el("seccionApp").classList.remove("oculto");
+  el("mensajeLogin").innerHTML = "";
+  el("loginPassword").value = "";
+
+  // El panel de administrador solo se muestra si el rol es admin
+  if (sesion.rol === "admin") {
+    el("seccionAdmin").classList.remove("oculto");
+    cargarUsuarios();
+  } else {
+    el("seccionAdmin").classList.add("oculto");
+  }
+  cargarHistorial();
+}
+
+function salir() {
+  token = "";
+  sesion = null;
+  el("barraUsuario").classList.add("oculto");
+  el("seccionApp").classList.add("oculto");
+  el("seccionLogin").classList.remove("oculto");
+  el("cajaResultados").classList.add("oculto");
+  el("mensajeAnalisis").innerHTML = "";
+}
+
+// ============ Análisis ACP ============
+
+function cargarEjemplo() {
+  el("nombre").value = "Notas de 8 estudiantes";
+  el("variables").value = "Mate, Fisica, Lectura, Redaccion";
+  el("datos").value = "14, 13, 10, 11\n16, 15, 9, 10\n8, 9, 15, 16\n10, 11, 17, 15\n" +
+                      "12, 12, 12, 13\n18, 17, 8, 9\n7, 8, 14, 15\n13, 12, 11, 12";
+}
+
+function limpiarFormulario() {
+  el("nombre").value = "";
+  el("variables").value = "";
+  el("datos").value = "";
+  el("mensajeAnalisis").innerHTML = "";
+}
+
+// Convierte "1, 2, 3" en [1, 2, 3]. Si algo no es número, lo deja como texto
+// para que sea la API la que lo rechace.
+function leerNumero(texto) {
+  const t = texto.trim();
+  const n = Number(t);
+  if (t === "" || isNaN(n)) {
+    return t;
+  }
+  return n;
+}
+
+async function ejecutarACP() {
+  const nombre = el("nombre").value.trim();
+  const variables = el("variables").value.split(",").map(v => v.trim()).filter(v => v !== "");
+  const lineas = el("datos").value.split("\n").filter(l => l.trim() !== "");
+
+  // Validación básica en el navegador (la validación importante la hace la API)
+  if (nombre === "") {
+    mostrarTexto("mensajeAnalisis", "error", "Escriba un nombre para el análisis");
+    return;
+  }
+  if (variables.length < 2) {
+    mostrarTexto("mensajeAnalisis", "error", "Escriba al menos 2 variables separadas por coma");
+    return;
+  }
+  if (lineas.length === 0) {
+    mostrarTexto("mensajeAnalisis", "error", "Escriba los datos, una fila por línea");
+    return;
+  }
+
+  const datos = lineas.map(linea => linea.split(",").map(leerNumero));
+  const r = await llamarAPI("/acp", "POST", { nombre: nombre, variables: variables, datos: datos });
+  if (!revisarSesion(r)) {
+    return;
+  }
+  mostrarRespuesta("mensajeAnalisis", r);
+  if (r.estado === "success") {
+    mostrarResultados(r.resultados);
+    cargarHistorial();
+  }
+}
+
+function mostrarResultados(res) {
+  const variables = Object.keys(res.cargas);
+  const componentes = Object.keys(res.cargas[variables[0]]);
+
+  let html = "<h2>Resultados</h2>";
+  html += "<p><b>" + esc(res.conclusion) + "</b></p>";
+  html += "<p>Observaciones: " + res.n_observaciones + " | Variables: " + res.n_variables +
+          " | Componentes retenidos: " + res.componentes_retenidos + "</p>";
+
+  html += "<h3>Valores propios y varianza explicada</h3>";
+  html += '<div class="tabla-scroll">' + tabla(
+    ["Componente", "Valor propio", "% varianza", "% acumulado"],
+    res.valores_propios.map(f => [f.componente, f.valor_propio, f.varianza_pct, f.acumulada_pct])
+  ) + "</div>";
+
+  html += "<h3>Cargas (variable contra componente)</h3>";
+  html += '<div class="tabla-scroll">' + tabla(
+    ["Variable"].concat(componentes),
+    variables.map(v => [v].concat(componentes.map(c => res.cargas[v][c])))
+  ) + "</div>";
+
+  html += "<h3>Matriz de correlaciones</h3>";
+  html += '<div class="tabla-scroll">' + tabla(
+    [""].concat(variables),
+    res.matriz_correlaciones.map((fila, i) => [variables[i]].concat(fila))
+  ) + "</div>";
+
+  html += "<h3>Puntuaciones de cada observación</h3>";
+  html += '<div class="tabla-scroll">' + tabla(
+    ["Observación"].concat(componentes),
+    res.puntuaciones.map((fila, i) => [i + 1].concat(fila))
+  ) + "</div>";
+
+  el("cajaResultados").innerHTML = html;
+  el("cajaResultados").classList.remove("oculto");
+  el("cajaResultados").scrollIntoView({ behavior: "smooth" });
+}
+
+// ============ Historial ============
+
+async function cargarHistorial() {
+  const r = await llamarAPI("/analisis", "GET");
+  if (!revisarSesion(r)) {
+    return;
+  }
+  if (r.estado !== "success") {
+    mostrarRespuesta("mensajeHistorial", r);
+    return;
+  }
+  if (r.resultados.length === 0) {
+    el("historial").innerHTML = "<p>Todavía no hay análisis guardados.</p>";
+    return;
+  }
+  let html = "<table><tr><th>ID</th><th>Nombre</th><th>Fecha (UTC)</th><th>Dueño (id)</th><th>Acciones</th></tr>";
+  for (const a of r.resultados) {
+    html += "<tr><td>" + a.id + "</td><td>" + esc(a.nombre) + "</td><td>" + esc(a.fecha) +
+            "</td><td>" + a.usuario_id + "</td><td>" +
+            '<button onclick="verAnalisis(' + a.id + ')">Ver</button>' +
+            '<button class="gris" onclick="renombrarAnalisis(' + a.id + ')">Renombrar</button>' +
+            '<button class="rojo" onclick="borrarAnalisis(' + a.id + ')">Eliminar</button>' +
+            "</td></tr>";
+  }
+  el("historial").innerHTML = html + "</table>";
+}
+
+async function verAnalisis(id) {
+  const r = await llamarAPI("/analisis/" + id, "GET");
+  if (!revisarSesion(r)) {
+    return;
+  }
+  if (r.estado !== "success") {
+    mostrarRespuesta("mensajeHistorial", r);
+    return;
+  }
+  el("mensajeHistorial").innerHTML = "";
+  mostrarResultados(r.resultados.resultados);
+}
+
+async function renombrarAnalisis(id) {
+  const nuevo = prompt("Nuevo nombre para el análisis " + id + ":");
+  if (nuevo === null) {
+    return;
+  }
+  const r = await llamarAPI("/analisis/" + id, "PUT", { nombre: nuevo.trim() });
+  if (!revisarSesion(r)) {
+    return;
+  }
+  mostrarRespuesta("mensajeHistorial", r);
+  if (r.estado === "success") {
+    cargarHistorial();
+  }
+}
+
+async function borrarAnalisis(id) {
+  if (!confirm("¿Eliminar el análisis " + id + "?")) {
+    return;
+  }
+  const r = await llamarAPI("/analisis/" + id, "DELETE");
+  if (!revisarSesion(r)) {
+    return;
+  }
+  mostrarRespuesta("mensajeHistorial", r);
+  if (r.estado === "success") {
+    cargarHistorial();
+  }
+}
+
+// ============ Administración de usuarios (solo admin) ============
+
+async function cargarUsuarios() {
+  const r = await llamarAPI("/usuarios", "GET");
+  if (!revisarSesion(r)) {
+    return;
+  }
+  if (r.estado !== "success") {
+    mostrarRespuesta("mensajeAdmin", r);
+    return;
+  }
+  let html = "<table><tr><th>ID</th><th>Usuario</th><th>Rol</th><th>Acción</th></tr>";
+  for (const u of r.resultados) {
+    html += "<tr><td>" + u.id + "</td><td>" + esc(u.usuario) + "</td><td>" + esc(u.rol) +
+            '</td><td><button class="rojo" onclick="eliminarUsuario(' + u.id + ')">Eliminar</button></td></tr>';
+  }
+  el("listaUsuarios").innerHTML = html + "</table>";
+}
+
+async function crearUsuario() {
+  const usuario = el("nuevoUsuario").value.trim();
+  const password = el("nuevoPassword").value;
+  const rol = el("nuevoRol").value;
+  if (usuario === "" || password === "") {
+    mostrarTexto("mensajeAdmin", "error", "Escriba el usuario y la contraseña");
+    return;
+  }
+  const r = await llamarAPI("/usuarios", "POST", { usuario: usuario, password: password, rol: rol });
+  if (!revisarSesion(r)) {
+    return;
+  }
+  mostrarRespuesta("mensajeAdmin", r);
+  if (r.estado === "success") {
+    el("nuevoUsuario").value = "";
+    el("nuevoPassword").value = "";
+    cargarUsuarios();
+  }
+}
+
+async function eliminarUsuario(id) {
+  if (!confirm("¿Eliminar al usuario " + id + "?")) {
+    return;
+  }
+  const r = await llamarAPI("/usuarios/" + id, "DELETE");
+  if (!revisarSesion(r)) {
+    return;
+  }
+  mostrarRespuesta("mensajeAdmin", r);
+  if (r.estado === "success") {
+    cargarUsuarios();
+  }
+}
+
+// Presionar Enter en la contraseña equivale a pulsar "Ingresar"
+el("loginPassword").addEventListener("keydown", function (evento) {
+  if (evento.key === "Enter") {
+    ingresar();
+  }
+});
+</script>
+</body>
+</html>
