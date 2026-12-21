@@ -99,4 +99,3 @@ def listar_usuarios():
 
 def borrar_usuarios(usuarios_id):
     escribir("DELETE FROM usuarios WHERE id = ?", (usuarios_id,))
-    

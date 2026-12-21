@@ -2,6 +2,7 @@ import os
 
 import jwt
 from fastapi import Depends, FastAPI
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 import bd
@@ -49,9 +50,9 @@ def solo_admin(usuario: dict = Depends(usuario_actual)):
 
 # RUTAS
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 def inicio():
-    return respuesta_ok("La API funciona. Vea la documentación en /docs")
+    return FileResponse("static/index.html")
 
 @app.post("/login")
 def login(entrada: Login):
@@ -110,7 +111,7 @@ def renombrar(analisis_id: int, entrada: NuevoNombre, usuario: dict = Depends(us
 
 @app.delete("/analisis/{analisis_id}")
 def borrar(analisis_id: int, usuario: dict = Depends(usuario_actual)):
-    buscar_analisis_permitido(analisis_id)
+    buscar_analisis_permitido(analisis_id, usuario)
     bd.borrar_analisis(analisis_id)
     return respuesta_ok("Análisis eliminado")
 
