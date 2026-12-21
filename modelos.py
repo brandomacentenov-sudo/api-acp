@@ -1,4 +1,5 @@
 import math
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -33,5 +34,5 @@ class Login(BaseModel):
 
 class NuevoUsuario(BaseModel):
     usuario: str = Field(..., min_length=3, max_length=50)
-    password: str = Field(..., pattern="^(admin|usuario)$")
-    
+    password: str = Field(..., min_length=4, max_length=200)
+    rol: Literal["admin", "usuario"] = "usuario"
